@@ -9,7 +9,7 @@ const store = {
 
 let link = store.get('link');          // { url, key }
 let data = link ? store.get('data') : null;
-let demo = false, busy = false, problem = '', month = null, child = 0, wantFresh = false;
+let demo = false, busy = false, problem = '', month = null, span = 'month', child = 0, wantFresh = false;
 
 /* ---------- small helpers ---------- */
 const $ = (s, el) => (el || document).querySelector(s);
@@ -72,6 +72,21 @@ function monthSum(y, m) {
   if (other.length) groups.push({ name: 'Other', key: 'other', budget: 0, spent: sum(other), rows: other });
   const income = sum(rows.filter((r) => r[3])), spent = sum(out);
   return { y, m, income, spent, out, groups, budget: GROUPS.reduce((t, g) => t + plan[g[1]], 0) };
+}
+
+const SAVING_GOAL = 0.5;
+
+/* For the current year only the months up to now count, as in the sheet. */
+function yearSum(y) {
+  const t = now(), used = data.budget.moves.filter((r) => r[1] === y).map((r) => r[2]);
+  const n = y < t.y ? 12 : y === t.y ? t.m : Math.max(1, ...used), months = [];
+  for (let m = 1; m <= n; m++) months.push(monthSum(y, m));
+  const add = (f) => months.reduce((s, x) => s + f(x), 0), names = [...new Set(months.flatMap((x) => x.groups.map((g) => g.name)))];
+  const groups = names.map((name) => {
+    const g = months.map((x) => x.groups.find((k) => k.name === name)).filter(Boolean);
+    return { name, key: g[0].key, budget: g.reduce((s, k) => s + k.budget, 0), spent: g.reduce((s, k) => s + k.spent, 0), rows: g.flatMap((k) => k.rows) };
+  });
+  return { y, n, months, income: add((x) => x.income), spent: add((x) => x.spent), groups };
 }
 
 /* ---------- drawings ---------- */
@@ -183,17 +198,13 @@ function goalsCard(g) {
   return `<section class="card" style="gap:14px"><h2>Goals</h2><ul style="gap:16px">${items.join('')}</ul>${g.note && g.fund ? `<p class="s13 dim">${esc(g.note)}</p>` : ''}</section>`;
 }
 
-function monthView() {
-  const b = data.budget;
-  if (b.error) return head('Month') + broken('Budget', b.error);
-  const t = now(), cur = idx(t.y, t.m), all = b.moves.map((r) => idx(r[1], r[2]));
-  const lo = Math.min(cur, ...all), hi = Math.max(cur, ...all);
-  if (month === null) month = cur;
-  month = Math.min(hi, Math.max(lo, month));
-  const { y, m } = fromIdx(month), s = monthSum(y, m), saved = s.income - s.spent;
-  let h = `<div class="head"><button class="icon" data-do="prev" aria-label="Previous month"${month <= lo ? ' disabled' : ''}>${icon('left')}</button><h1 style="font-size:24px;line-height:30px;text-align:center" aria-live="polite">${MONTHS[m - 1]} ${y}</h1><button class="icon" data-do="next" aria-label="Next month"${month >= hi ? ' disabled' : ''}>${icon('right')}</button></div>${notice()}`;
-  h += `<section class="card"><div class="three">${[['In', eur(s.income), ''], ['Out', eur(s.spent), ''], ['Saved', eur(saved), saved < 0 ? ' amber' : ' green']].map((x) => `<div><div class="s13 dim">${x[0]}</div><div class="b${x[2]}" style="font-size:20px;letter-spacing:-.02em">${x[1]}</div></div>`).join('')}</div></section>`;
-  h += `<section class="card" style="gap:6px"><div class="row"><h2>Against the budget</h2><span class="s13 dim">white mark = budget</span></div>${s.groups.map((g, i) => {
+function flowRow(income, spent) {
+  const saved = income - spent;
+  return `<div class="three">${[['In', eur(income), ''], ['Out', eur(spent), ''], ['Saved', eur(saved), saved < 0 ? ' amber' : ' green']].map((x) => `<div><div class="s13 dim">${x[0]}</div><div class="b${x[2]}" style="font-size:20px;letter-spacing:-.02em">${x[1]}</div></div>`).join('')}</div>`;
+}
+
+function groupsCard(groups, title) {
+  return `<section class="card" style="gap:6px"><div class="row"><h2>${title}</h2><span class="s13 dim">white mark = budget</span></div>${groups.map((g, i) => {
     const inv = g.key === 'invest', r = g.budget > 0 ? Math.max(0, g.spent) / g.budget : g.spent > 0 ? 9 : 0, d = g.budget - g.spent, over = !inv && d < -0.5;
     const base = Math.min(1, r) / 1.5 * 100, extra = Math.min(0.5, Math.max(0, r - 1)) / 1.5 * 100, col = inv ? '#30d158' : '#63d2ff';
     const say = inv ? (d <= 0.5 ? 'plan reached' : eur(d) + ' to go') : over ? eur(-d) + ' over' : eur(Math.max(0, d)) + ' left';
@@ -201,6 +212,34 @@ function monthView() {
 <span class="bar" style="display:block"><i style="left:0;width:${base}%;background:${col}${extra ? ';border-radius:5px 0 0 5px' : ''}"></i>${extra ? `<i style="left:66.67%;width:${extra}%;background:${inv ? col : '#ffb340'};border-radius:0 5px 5px 0"></i>` : ''}<b style="left:66.67%"></b></span>
 <span class="s13 dim">${eur(g.spent)} of ${eur(g.budget)}</span></button>`;
   }).join('')}</section>`;
+}
+
+const stepper = (title, first, last) => `<div class="seg" role="group" aria-label="Period">${[['month', 'Month'], ['year', 'Year']].map((x) => `<button data-do="span" data-i="${x[0]}" aria-pressed="${span === x[0]}">${x[1]}</button>`).join('')}</div>
+<div class="head"><button class="icon" data-do="prev" aria-label="Previous ${span}"${first ? ' disabled' : ''}>${icon('left')}</button><h1 style="font-size:24px;line-height:30px;text-align:center" aria-live="polite">${title}</h1><button class="icon" data-do="next" aria-label="Next ${span}"${last ? ' disabled' : ''}>${icon('right')}</button></div>${notice()}`;
+
+function yearView(lo, hi) {
+  const y = fromIdx(month).y, s = yearSum(y), saved = s.income - s.spent, r = s.income > 0 ? saved / s.income : null, gap = s.income * SAVING_GOAL - saved;
+  const max = Math.max(1, ...s.months.map((x) => Math.max(x.income, x.spent))), t = now(), soFar = y === t.y && t.m < 12 ? ' so far' : '';
+  const col = (v, c) => `<i style="height:${Math.max(0, v) / max * 100}%;background:${c}"></i>`;
+  return stepper(y, y <= fromIdx(lo).y, y >= fromIdx(hi).y) + `<section class="card"><div><div class="s14 dim">Savings rate${soFar}</div><div class="big${r !== null && r < 0 ? ' amber' : ''}">${pct(r, 1)}</div></div>
+<div class="bar"><i style="left:0;width:${Math.min(1, Math.max(0, r || 0)) * 100}%;background:${gap <= 0 ? '#30d158' : '#63d2ff'}"></i><b style="left:${SAVING_GOAL * 100}%"></b></div>
+<p class="s14 mid">${r === null ? 'No income recorded yet.' : gap <= 0 ? `Above the ${pct(SAVING_GOAL)} goal.` : `${eur(gap)} short of the ${pct(SAVING_GOAL)} goal (white mark).`} Investments count as spending.</p></section>
+<section class="card">${flowRow(s.income, s.spent)}<p class="s13 dim">On average ${eur(s.income / s.n)} in and ${eur(s.spent / s.n)} out a month.</p></section>
+<section class="card"><div class="row"><h2>Month by month</h2><span class="s13 mid" style="display:flex;gap:12px"><span class="leg"><i style="background:#63d2ff"></i>In</span><span class="leg"><i style="background:#ffb340"></i>Out</span></span></div>
+<div class="cols">${MONTHS.map((n, i) => { const x = s.months[i]; return x ? `<button data-do="open" data-i="${idx(y, i + 1)}" aria-label="${n}: ${eur(x.income)} in, ${eur(x.spent)} out"><span>${col(x.income, '#63d2ff')}${col(x.spent, '#ffb340')}</span>${n[0]}</button>` : `<div><span></span>${n[0]}</div>`; }).join('')}</div><p class="s13 dim">Tap a month to open it. The tallest bar is ${eur(max)}.</p></section>` + groupsCard(s.groups, soFar ? 'Budget so far' : 'Against the budget');
+}
+
+function monthView() {
+  const b = data.budget;
+  if (b.error) return head('Month') + broken('Budget', b.error);
+  const t = now(), cur = idx(t.y, t.m), all = b.moves.map((r) => idx(r[1], r[2]));
+  const lo = Math.min(cur, ...all), hi = Math.max(cur, ...all);
+  if (month === null) month = cur;
+  month = Math.min(hi, Math.max(lo, month));
+  if (span === 'year') return yearView(lo, hi);
+  const { y, m } = fromIdx(month), s = monthSum(y, m);
+  let h = stepper(MONTHS[m - 1] + ' ' + y, month <= lo, month >= hi);
+  h += `<section class="card">${flowRow(s.income, s.spent)}</section>` + groupsCard(s.groups, 'Against the budget');
   if (b.split && b.split.items.length) h += `<section class="card"><div class="row"><h2>Where the salary goes</h2><span class="s13 dim">${esc(english(b.split.month))} budget</span></div><ul>${b.split.items.map((x) => `<li class="row"><span class="two"><span style="font-weight:500">${esc(x[0])}</span><span class="s13 dim">${esc(x[1])}</span></span><span class="b">${eur(x[2], 2)}</span></li>`).join('')}</ul></section>`;
   const due = b.bills.list.filter((x) => !x[2]), paid = b.bills.list.length - due.length;
   if (b.bills.list.length) {
@@ -214,13 +253,13 @@ ${next ? `<p class="s13 mid">Next salary on ${next.d} ${MONTHS[next.m - 1]}.</p>
 }
 
 function openGroup(i) {
-  const { y, m } = fromIdx(month), g = monthSum(y, m).groups[i], by = {};
+  const { y, m } = fromIdx(month), yr = span === 'year' ? yearSum(y) : null, g = (yr || monthSum(y, m)).groups[i], by = {};
   if (!g) return;
   g.rows.forEach((r) => { (by[r[4]] = by[r[4]] || []).push(r); });
   const cats = Object.entries(by).map(([n, r]) => [n, r.reduce((t, x) => t + x[5], 0), r]).sort((a, b) => b[1] - a[1]);
   const box = $('#sheet');
-  box.innerHTML = `<div class="inner"><div class="head"><div><h1 style="font-size:22px;line-height:28px">${esc(g.name)}</h1><span class="s13 dim">${MONTHS[m - 1]} ${y} · ${eur(g.spent, 2)}</span></div><button class="icon" style="background:var(--soft)" data-do="close" aria-label="Close">${icon('close')}</button></div>
-${cats.map(([n, t, rows]) => `<section style="display:flex;flex-direction:column;gap:10px"><div class="row b"><span>${esc(n)}</span><span>${eur(t, 2)}</span></div><ul>${rows.sort((a, b) => b[0] - a[0]).map((r) => `<li class="row s14"><span class="two"><span class="mid">${esc(r[6] || (r[8] ? 'Correction' : n))}</span><span class="s13 dim">${esc(when(r[0]) + (r[7] ? ' · ' + r[7] : ''))}</span></span><span${r[5] < 0 ? ' class="green"' : ''}>${eur(r[5], 2)}</span></li>`).join('')}</ul></section>`).join('') || '<p class="dim">Nothing here this month.</p>'}</div>`;
+  box.innerHTML = `<div class="inner"><div class="head"><div><h1 style="font-size:22px;line-height:28px">${esc(g.name)}</h1><span class="s13 dim">${yr ? '' : MONTHS[m - 1] + ' '}${y} · ${eur(g.spent, 2)}</span></div><button class="icon" style="background:var(--soft)" data-do="close" aria-label="Close">${icon('close')}</button></div>
+${yr ? `<ul>${cats.map(([n, t]) => `<li class="row"><span class="two"><span class="b">${esc(n)}</span><span class="s13 dim">${eur(t / yr.n)} a month</span></span><span class="b">${eur(t, 2)}</span></li>`).join('')}</ul>` : cats.map(([n, t, rows]) => `<section style="display:flex;flex-direction:column;gap:10px"><div class="row b"><span>${esc(n)}</span><span>${eur(t, 2)}</span></div><ul>${rows.sort((a, b) => b[0] - a[0]).map((r) => `<li class="row s14"><span class="two"><span class="mid">${esc(r[6] || (r[8] ? 'Correction' : n))}</span><span class="s13 dim">${esc(when(r[0]) + (r[7] ? ' · ' + r[7] : ''))}</span></span><span${r[5] < 0 ? ' class="green"' : ''}>${eur(r[5], 2)}</span></li>`).join('')}</ul></section>`).join('') || '<p class="dim">Nothing here this month.</p>'}</div>`;
   box.showModal(); box.scrollTop = 0;
 }
 
@@ -332,7 +371,10 @@ const stale = (ms) => !data || Date.now() - new Date(data.at).getTime() > ms;
 
 /* ---------- actions ---------- */
 const DO = {
-  refresh, prev() { month--; draw(); }, next() { month++; draw(); },
+  refresh,
+  prev() { month -= span === 'year' ? 12 : 1; draw(); }, next() { month += span === 'year' ? 12 : 1; draw(); },
+  span(el) { span = el.dataset.i; draw(); },
+  open(el) { month = +el.dataset.i; span = 'month'; draw(); window.scrollTo(0, 0); },
   group(el) { openGroup(+el.dataset.i); }, close() { $('#sheet').close(); },
   child(el) { child = +el.dataset.i; draw(); },
   demo() { demo = true; settingUp = false; problem = ''; data = window.sampleData(); month = null; location.hash = '#home'; draw(); },

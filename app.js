@@ -153,8 +153,34 @@ function home() {
   const tile = (href, name, v, base) => `<a class="card tile" href="${href}"><span class="s14 dim">${esc(name)}</span><span class="v">${eur(v)}</span><span class="s14 ${v >= base ? 'green' : 'amber'}">${signed(v - base)} · ${v >= base ? '+' : ''}${pct(base ? v / base - 1 : 0, 1)}</span></a>`;
   const kid = k.error ? null : k.list.reduce((a, x) => [a[0] + x.value, a[1] + x.paid], [0, 0]);
   h += `<div class="pair">${c.error ? '' : tile('#invested', 'Invested', c.value, c.invested)}${kid ? tile('#family', kidsName(), kid[0], kid[1]) : ''}</div>`;
-  if (!b.error) h += `<section class="card"><h2>Latest entries</h2><ul>${latest(4).map(moveRow).join('') || '<li class="dim">No entries yet.</li>'}</ul></section>`;
+  if (!b.error) h += goalsCard(b.goals) + `<section class="card"><h2>Latest entries</h2><ul>${latest(3).map(moveRow).join('') || '<li class="dim">No entries yet.</li>'}</ul></section>`;
   return h;
+}
+
+/* whole months left, counted like the sheet does */
+function monthsTo(o) {
+  const t = now(), n = idx(o.y, o.m) - idx(t.y, t.m) - (o.d < t.d ? 1 : 0);
+  return dayNo(o) < dayNo(t) ? -1 : Math.max(1, n);
+}
+
+function goalsCard(g) {
+  if (!g || (!g.list.length && !g.fund)) return '';
+  const row = (name, saved, target, sub, right) => {
+    const p = target > 0 ? Math.min(1, Math.max(0, saved / target)) : 0, done = saved >= target;
+    return `<li style="display:flex;flex-direction:column;gap:6px"><div class="row"><span class="b">${esc(name)}</span><span class="s14 ${done ? 'green' : 'mid'}">${right}</span></div>
+<div class="bar"><i style="left:0;width:${p * 100}%;background:${done ? '#30d158' : '#63d2ff'}"></i></div><span class="s13 dim">${sub}</span></li>`;
+  };
+  const items = g.list.map(([name, saved, target, by]) => {
+    const o = isNum(by) ? dateOf(by) : null, n = o ? monthsTo(o) : 0, left = target - saved;
+    const sub = left <= 0 ? 'Reached' : !o ? eur(left) + ' to go' : n < 0 ? `The date has passed, ${eur(left)} to go`
+      : `Needs ${eur(left / n)} a month until ${MONTHS[o.m - 1].slice(0, 3)} ${o.y}`;
+    return row(name, saved, target, sub, `${eur(saved)} of ${eur(target)}`);
+  });
+  if (g.fund && g.fund.month > 0) {
+    const f = g.fund, target = f.months * f.month, left = target - f.saved;
+    items.push(row('Emergency fund', f.saved, target, left <= 0 ? `${fmt(f.saved / f.month, 1)} months of essentials, goal reached` : `${fmt(f.saved / f.month, 1)} of ${f.months} months of essentials, ${eur(left)} to go`, `${eur(f.saved)} of ${eur(target)}`));
+  }
+  return `<section class="card" style="gap:14px"><h2>Goals</h2><ul style="gap:16px">${items.join('')}</ul>${g.note && g.fund ? `<p class="s13 dim">${esc(g.note)}</p>` : ''}</section>`;
 }
 
 function monthView() {

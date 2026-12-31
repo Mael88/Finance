@@ -1,6 +1,6 @@
 /* Keeps a copy of the app's own files so it opens at once, also offline.
    Figures never pass through here: they are kept only in the app's storage on the phone. */
-const CACHE = 'finance-1';
+const CACHE = 'finance-2';
 const FILES = ['./', 'style.css', 'app.js', 'demo.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

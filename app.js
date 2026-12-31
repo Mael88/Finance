@@ -74,7 +74,8 @@ function monthSum(y, m) {
   return { y, m, income, spent, out, groups, budget: GROUPS.reduce((t, g) => t + plan[g[1]], 0) };
 }
 
-const SAVING_GOAL = 0.5;
+/* the goal comes from the sheet; 50% only until the script sends it */
+const savingGoal = () => (isNum(data.budget.savingGoal) && data.budget.savingGoal > 0 ? data.budget.savingGoal : 0.5);
 
 /* For the current year only the months up to now count, as in the sheet. */
 function yearSum(y) {
@@ -218,12 +219,12 @@ const stepper = (title, first, last) => `<div class="seg" role="group" aria-labe
 <div class="head"><button class="icon" data-do="prev" aria-label="Previous ${span}"${first ? ' disabled' : ''}>${icon('left')}</button><h1 style="font-size:24px;line-height:30px;text-align:center" aria-live="polite">${title}</h1><button class="icon" data-do="next" aria-label="Next ${span}"${last ? ' disabled' : ''}>${icon('right')}</button></div>${notice()}`;
 
 function yearView(lo, hi) {
-  const y = fromIdx(month).y, s = yearSum(y), saved = s.income - s.spent, r = s.income > 0 ? saved / s.income : null, gap = s.income * SAVING_GOAL - saved;
+  const y = fromIdx(month).y, s = yearSum(y), saved = s.income - s.spent, r = s.income > 0 ? saved / s.income : null, goal = savingGoal(), gap = s.income * goal - saved;
   const max = Math.max(1, ...s.months.map((x) => Math.max(x.income, x.spent))), t = now(), soFar = y === t.y && t.m < 12 ? ' so far' : '';
   const col = (v, c) => `<i style="height:${Math.max(0, v) / max * 100}%;background:${c}"></i>`;
   return stepper(y, y <= fromIdx(lo).y, y >= fromIdx(hi).y) + `<section class="card"><div><div class="s14 dim">Savings rate${soFar}</div><div class="big${r !== null && r < 0 ? ' amber' : ''}">${pct(r, 1)}</div></div>
-<div class="bar"><i style="left:0;width:${Math.min(1, Math.max(0, r || 0)) * 100}%;background:${gap <= 0 ? '#30d158' : '#63d2ff'}"></i><b style="left:${SAVING_GOAL * 100}%"></b></div>
-<p class="s14 mid">${r === null ? 'No income recorded yet.' : gap <= 0 ? `Above the ${pct(SAVING_GOAL)} goal.` : `${eur(gap)} short of the ${pct(SAVING_GOAL)} goal (white mark).`} Investments count as spending.</p></section>
+<div class="bar"><i style="left:0;width:${Math.min(1, Math.max(0, r || 0)) * 100}%;background:${gap <= 0 ? '#30d158' : '#63d2ff'}"></i><b style="left:${Math.min(1, goal) * 100}%"></b></div>
+<p class="s14 mid">${r === null ? 'No income recorded yet.' : gap <= 0 ? `Above the ${rate(goal)} goal.` : `${eur(gap)} short of the ${rate(goal)} goal (white mark).`} Investments count as spending.</p></section>
 <section class="card">${flowRow(s.income, s.spent)}<p class="s13 dim">On average ${eur(s.income / s.n)} in and ${eur(s.spent / s.n)} out a month.</p></section>
 <section class="card"><div class="row"><h2>Month by month</h2><span class="s13 mid" style="display:flex;gap:12px"><span class="leg"><i style="background:#63d2ff"></i>In</span><span class="leg"><i style="background:#ffb340"></i>Out</span></span></div>
 <div class="cols">${MONTHS.map((n, i) => { const x = s.months[i]; return x ? `<button data-do="open" data-i="${idx(y, i + 1)}" aria-label="${n}: ${eur(x.income)} in, ${eur(x.spent)} out"><span>${col(x.income, '#63d2ff')}${col(x.spent, '#ffb340')}</span>${n[0]}</button>` : `<div><span></span>${n[0]}</div>`; }).join('')}</div><p class="s13 dim">Tap a month to open it. The tallest bar is ${eur(max)}.</p></section>` + groupsCard(s.groups, soFar ? 'Budget so far' : 'Against the budget');
